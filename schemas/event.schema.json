@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CLI Error Tap Event",
+  "type": "object",
+  "properties": {
+    "ts": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "exit_code": {
+      "type": "integer"
+    },
+    "domain": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "root_line": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "error_type": {
+      "type": "string"
+    },
+    "supporting": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "duration_sec": {
+      "type": "number"
+    },
+    "stderr_tail": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "ts",
+    "command",
+    "cwd",
+    "exit_code",
+    "domain",
+    "confidence"
+  ]
+}
