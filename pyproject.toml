@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.21.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cli-error-tap"
+version = "0.9.0"
+description = "Precision-first CLI error and root-cause extractor with JSONL output"
+readme = "README.md"
+authors = [{name = "CLI Error Tap Team", email = "noreply@example.com"}]
+license = {text = "MIT"}
+requires-python = ">=3.8"
+keywords = ["cli", "errors", "logs", "root cause", "developer tools"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "License :: OSI Approved :: MIT License",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Topic :: Software Development :: Debuggers",
+  "Topic :: System :: Logging",
+]
+
+[project.scripts]
+cli-error-tap = "cli_error_tap.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cli_error_tap"]
