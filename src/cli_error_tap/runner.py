@@ -1,9 +1,49 @@
-import os, sys, shlex, time, json, signal, subprocess, argparse
+import os, sys, shlex, time, json, signal, subprocess, argparse, shutil
 from typing import List
 from .config import Settings
 from .normalizer import normalize_stream_text
 from .redaction import redact
 from .registry import get_extractors
+
+
+def synthesize_cmd_not_found(cmd, settings, cwd) -> int:
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    # Use platform-specific domain + phrasing
+    is_windows = os.name == "nt"
+    domain = "windows_cli" if is_windows else "linux_cli"
+    if is_windows:
+        root = f"'{cmd[0]}' is not recognized as an internal or external command, operable program or batch file."
+    else:
+        root = f"{cmd[0]}: command not found"
+
+    event = {
+        "ts": now_iso,
+        "command": " ".join(shlex.quote(c) for c in cmd),
+        "cwd": cwd,
+        "exit_code": 127,  # conventional for command-not-found
+        "domain": domain,
+        "confidence": 0.99,
+        "root_line": root,
+        "message": root,
+        "error_type": "command_not_found",
+        "supporting": [],
+        "duration_sec": 0.0,
+    }
+
+    jsonl_path = os.path.expanduser(settings.jsonl_path) if settings.jsonl_path else ""
+    if jsonl_path:
+        os.makedirs(os.path.dirname(jsonl_path), exist_ok=True)
+        with open(jsonl_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    if settings.print_summary:
+        sys.stderr.write(
+            f"\n[cli-error-tap] Root cause ({domain} | conf=0.99):\n> {root}\n"
+        )
+        sys.stderr.flush()
+
+    return 127
+
 
 def build_event(cmd: List[str], cwd: str, exit_code: int, started_at: float, stdout_text: str, stderr_text: str, settings: Settings) -> tuple[dict, bool]:
     stdout_norm = normalize_stream_text(stdout_text)
@@ -53,32 +93,56 @@ def build_event(cmd: List[str], cwd: str, exit_code: int, started_at: float, std
 
     return event, emit
 
+
 def run_and_capture(cmd: List[str], settings: Settings) -> int:
     started_at = time.time()
     cwd = os.getcwd()
+
+    # PRE-FLIGHT: if command not resolvable, synthesize structured event
+    exe = cmd[0]
+    # If path is absolute/relative and not a file, or PATH lookup fails:
+    if (os.path.sep not in exe and shutil.which(exe) is None) or (
+        os.path.sep in exe and not os.path.exists(exe)
+    ):
+        return synthesize_cmd_not_found(cmd, settings, cwd)
 
     jsonl_path = os.path.expanduser(settings.jsonl_path) if settings.jsonl_path else ""
     if jsonl_path:
         os.makedirs(os.path.dirname(jsonl_path), exist_ok=True)
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, universal_newlines=True)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            universal_newlines=True,
+        )
+    except FileNotFoundError:
+        # Extra safety: if race or exotic resolution path, synthesize event
+        return synthesize_cmd_not_found(cmd, settings, cwd)
 
     stdout_buf = []
     stderr_buf = []
 
     for line in proc.stdout:
         stdout_buf.append(line)
-        try:
-            sys.stdout.write(line); sys.stdout.flush()
-        except Exception:
-            pass
+        if settings.passthrough:
+            try:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            except Exception:
+                pass
 
     for line in proc.stderr:
         stderr_buf.append(line)
-        try:
-            sys.stderr.write(line); sys.stderr.flush()
-        except Exception:
-            pass
+        if settings.passthrough:
+            try:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+            except Exception:
+                pass
 
     try:
         exit_code = proc.wait()
@@ -104,22 +168,50 @@ def run_and_capture(cmd: List[str], settings: Settings) -> int:
 
     return exit_code
 
+
 def parse_args(argv: List[str]) -> tuple[Settings, List[str]]:
     if "--" in argv:
         idx = argv.index("--")
-        opts, cmd = argv[1:idx], argv[idx+1:]
+        opts, cmd = argv[1:idx], argv[idx + 1 :]
     else:
         opts, cmd = argv[1:], []
 
-    p = argparse.ArgumentParser(description="Run a command and extract root-cause on failure.")
-    p.add_argument("--mode", choices=["strict","balanced"], default="strict", help="strict: emit only for confident non-zero exits; balanced: also emit confident errors even with exit code 0.")
-    p.add_argument("--jsonl", default="output/events.jsonl", help="Path to JSONL output file (empty to disable).")
-    p.add_argument("--no-summary", action="store_true", help="Suppress root-cause summary banner.")
-    p.add_argument("--redact-paths", action="store_true", help="Redact absolute paths in messages.")
+    p = argparse.ArgumentParser(
+        description="Run a command and extract root-cause on failure."
+    )
+    p.add_argument(
+        "--mode",
+        choices=["strict", "balanced"],
+        default="strict",
+        help="strict: confident non-zero exits; balanced: also emit confident errors even with exit code 0.",
+    )
+    p.add_argument(
+        "--jsonl",
+        default="output/events.jsonl",
+        help="Path to JSONL output file (empty to disable).",
+    )
+    p.add_argument(
+        "--no-summary", action="store_true", help="Suppress root-cause summary banner."
+    )
+    p.add_argument(
+        "--redact-paths", action="store_true", help="Redact absolute paths in messages."
+    )
+    p.add_argument(
+        "--no-passthrough",
+        action="store_true",  # NEW
+        help="Do not echo child stdout/stderr; only print root-cause summary.",
+    )
     args = p.parse_args(opts)
 
-    settings = Settings(mode=args.mode, jsonl_path=args.jsonl, redact_paths=args.redact_paths, print_summary=(not args.no_summary)).expand()
+    settings = Settings(
+        mode=args.mode,
+        jsonl_path=args.jsonl,
+        redact_paths=args.redact_paths,
+        print_summary=(not args.no_summary),
+        passthrough=(not args.no_passthrough),  # NEW
+    ).expand()
     return settings, cmd
+
 
 def main():
     settings, cmd = parse_args(sys.argv)

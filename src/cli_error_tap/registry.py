@@ -10,6 +10,8 @@ from .extractors.go_rust import GoRustExtractor
 from .extractors.java_extractor import JavaExtractor
 from .extractors.terraform_extractor import TerraformExtractor
 from .extractors.systemd_extractor import SystemdExtractor
+from .extractors.windows_cli import WindowsCliExtractor
+from .extractors.linux_cli import LinuxCliExtractor  # <-- ADD THIS
 
 EXTRACTOR_CLASSES = [
     PythonExtractor,
@@ -23,8 +25,11 @@ EXTRACTOR_CLASSES = [
     JavaExtractor,
     TerraformExtractor,
     SystemdExtractor,
+    WindowsCliExtractor,
+    LinuxCliExtractor,  # <-- ADD THIS before Generic
     GenericExtractor,
 ]
+
 
 def get_extractors():
     return [cls() for cls in EXTRACTOR_CLASSES]
